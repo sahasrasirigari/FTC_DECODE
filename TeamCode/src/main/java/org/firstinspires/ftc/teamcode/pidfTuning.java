@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode;
+package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import static org.firstinspires.ftc.teamcode.pedroPathing.Tuning.follower;
 
@@ -7,6 +7,18 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+
+import com.pedropathing.follower.Follower;
+import com.pedropathing.geometry.BezierLine;
+import com.pedropathing.geometry.Pose;
+import com.pedropathing.paths.PathChain;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.*;
+import com.qualcomm.hardware.limelightvision.*;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import org.firstinspires.ftc.teamcode.pedroPathing.VelocityFinder;
 
@@ -18,10 +30,21 @@ public class pidfTuning extends LinearOpMode {
     public static double kI = 0.0;
     public static double kD = 0.0;
     public static double kF = 13.5;
+    
+    
+
 
     // Target velocity (ticks per second)
-    public static double TARGET_VELOCITY = -1475;
-
+    
+    
+    final static double a = Math.PI*(47.0/180.0);
+    final static double Tx = 2.72621408;
+    final static double Ty = 1.65735 + 0.1 - 0.432;
+    final static double g = 9.8;
+    
+    public static double equationthing = (Tx/Math.cos(a)) * Math.sqrt((g)/(2.0*Tx*Math.tan(a)-2.0*Ty)); //target velocity in m/s
+    public static double TARGET_VELOCITY = 2 * 1.2 * - (equationthing / (Math.PI * 0.096)) * 28.0; // converted to ticks/s
+    
     public static double boosterVelocity = -1000;
 
 

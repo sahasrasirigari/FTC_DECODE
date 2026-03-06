@@ -17,15 +17,29 @@ import java.util.List;
 @TeleOp(name = "Pedro Hybrid TeleOp", group = "TeleOp")
 public class pedropathingteleop extends OpMode {
 
+    // ===== PIDF COEFFICIENTS (TUNE THESE) =====
     public static double kP = 9.5;
     public static double kI = 0.0;
     public static double kD = 0.0;
     public static double kF = 13.5;
 
+
+
+
     // Target velocity (ticks per second)
-    public static double TARGET_VELOCITY = -1585;
+
+
+    final static double a = Math.PI*(47.0/180.0);
+    static double Tx = 2.72621408;
+    final static double Ty = 1.65735 + 0.1 - 0.432;
+    final static double g = 9.8;
+
+    public static double equationthing = (Tx/Math.cos(a)) * Math.sqrt((g)/(2.0*Tx*Math.tan(a)-2.0*Ty)); //target velocity in m/s
+    public static double TARGET_VELOCITY = 2 * 1.2 * - (equationthing / (Math.PI * 0.096)) * 28.0; // converted to ticks/s
 
     public static double boosterVelocity = -1000;
+
+
 
     // ===== DRIVE MOTORS =====
     private DcMotor leftFront, rightFront, leftBack, rightBack;
@@ -99,8 +113,11 @@ public class pedropathingteleop extends OpMode {
         shooter  = hardwareMap.get(DcMotorEx.class, "shooter");
         shooter2 = hardwareMap.get(DcMotorEx.class, "shooter2");
         // Apply PIDF coefficients
+        PIDFCoefficients pidf = new PIDFCoefficients(kP, kI, kD, kF);
         shooter.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
         shooter2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+
+        boolean shooterOn = false;
 
         booster  = hardwareMap.get(DcMotor.class, "booster");
         frontIntake = hardwareMap.get(DcMotor.class, "frontintake");
@@ -123,6 +140,11 @@ public class pedropathingteleop extends OpMode {
     public void loop() {
 
         follower.update(); // ALWAYS FIRST
+
+        Tx = Math.pow(Math.pow(follower.getPose().getX()*0.0354,2) + Math.pow(follower.getPose().getY()*0.0354,2),0.5);
+
+        equationthing = (Tx/Math.cos(a)) * Math.sqrt((g)/(2.0*Tx*Math.tan(a)-2.0*Ty)); //target velocity in m/s
+        TARGET_VELOCITY = 2 * 1.2 * - (equationthing / (Math.PI * 0.096)) * 28.0; // converted to ticks/s
 
         // =========================================
         // CANCEL AUTO (FULL STOP)
@@ -220,8 +242,8 @@ public class pedropathingteleop extends OpMode {
         lastLeftTriggerPressed = lt;
 
         frontIntake.setPower(
-                intakeState == 1 ? -1.0 :
-                        intakeState == 2 ? 1.0 : 0.0
+                -(intakeState == 1 ? -1.0 :
+                        intakeState == 2 ? 1.0 : 0.0)
         );
 
         // =========================================
@@ -235,14 +257,19 @@ public class pedropathingteleop extends OpMode {
         if(gamepad2.right_bumper) {
             telemetry.addData("forwardBoosterRunning motor not running ", forwardBoosterRunning);
             forwardBoosterRunning = true;
-            TARGET_VELOCITY = VelocityFinder.findTargetVelocity(follower.getPose().getX(), follower.getPose().getY());
-        //    shooter.setVelocity(TARGET_VELOCITY);
-           // shooter2.setVelocity(TARGET_VELOCITY);
 
-         //   pidf = new PIDFCoefficients(kP, kI, kD, kF);
-          //  shooter.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
-          //  shooter2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
-            booster.setPower(-1.0);
+
+
+           shooter.setVelocity(TARGET_VELOCITY);
+            shooter2.setVelocity(TARGET_VELOCITY);
+
+        pidf = new PIDFCoefficients(kP, kI, kD, kF);
+            shooter.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+            shooter2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+
+            booster.setPower(boosterVelocity);
+
+
 
             telemetry.addData("Target Velocity", TARGET_VELOCITY);
             telemetry.addData("X", follower.getPose().getX());
