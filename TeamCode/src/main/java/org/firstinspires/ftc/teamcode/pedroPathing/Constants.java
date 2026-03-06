@@ -29,10 +29,10 @@ public class Constants {
             .rightRearMotorName("rightback_wheel")
             .leftRearMotorName("leftback_wheel")
             .leftFrontMotorName("leftfront_wheel")
-            .leftFrontMotorDirection(DcMotor.Direction.REVERSE)
-            .leftRearMotorDirection(DcMotor.Direction.REVERSE)
-            .rightFrontMotorDirection(DcMotor.Direction.FORWARD)
-            .rightRearMotorDirection(DcMotor.Direction.FORWARD)
+            .leftFrontMotorDirection(DcMotor.Direction.FORWARD)
+            .leftRearMotorDirection(DcMotor.Direction.FORWARD)
+            .rightFrontMotorDirection(DcMotor.Direction.REVERSE)
+            .rightRearMotorDirection(DcMotor.Direction.REVERSE)
             .yVelocity(54.45) //increase left/right
             .xVelocity(65.5); //increase forward/backward
 

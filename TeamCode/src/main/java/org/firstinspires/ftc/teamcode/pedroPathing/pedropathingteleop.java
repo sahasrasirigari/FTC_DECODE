@@ -1,176 +1,345 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
+import static org.firstinspires.ftc.robotcore.external.BlocksOpModeCompanion.telemetry;
+
 import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
 import com.pedropathing.paths.PathChain;
-import com.pedropathing.util.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.Servo;
-
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import com.qualcomm.robotcore.hardware.*;
+import com.qualcomm.hardware.limelightvision.*;
 
 import java.util.ArrayList;
 import java.util.List;
 
-@TeleOp(name = "Pedro TeleOp Preset Shooter Pro", group = "TeleOp")
+@TeleOp(name = "Pedro Hybrid TeleOp", group = "TeleOp")
 public class pedropathingteleop extends OpMode {
 
-    private Follower follower;
-    private Timer timer;
+    public static double kP = 9.5;
+    public static double kI = 0.0;
+    public static double kD = 0.0;
+    public static double kF = 13.5;
+
+    // Target velocity (ticks per second)
+    public static double TARGET_VELOCITY = -1585;
+
+    public static double boosterVelocity = -1000;
+
+    // ===== DRIVE MOTORS =====
+    private DcMotor leftFront, rightFront, leftBack, rightBack;
+
+    // ===== MECHANISMS =====
     private DcMotorEx shooter;
-    private DcMotorEx booster;
-    private Servo gate;
+    private DcMotorEx shooter2;
+    PIDFCoefficients pidf = new PIDFCoefficients(kP, kI, kD, kF);
 
-    private boolean sequenceRunning = false;
-    private boolean rpmReached = false;
-    private long rpmStableStartTime = 0;
-    private final long RPM_STABLE_DELAY_MS = 1000; // 1 second
+    private DcMotor booster;
+    private DcMotor frontIntake;
 
-    private int ballsShot = 0;
-    private final double BALL_CYCLE_TIME = 1.75; // seconds per ball
+    private Servo led, led2;
+    private ColorSensor colorSensor;
 
-    private class Preset {
+    private Limelight3A limelight;
+
+    // ===== PEDRO =====
+    private Follower follower;
+    private boolean autoActive = false;
+
+    private PathChain currentPath;
+
+    // ===== PRESETS =====
+    private static class Preset {
         Pose pose;
-        double rpm;
+        double headingDeg;
 
-        Preset(double x, double y, double headingDeg, double rpm) {
+        Preset(double x, double y, double headingDeg) {
             this.pose = new Pose(x, y, Math.toRadians(headingDeg));
-            this.rpm = rpm;
+            this.headingDeg = headingDeg;
         }
     }
 
     private List<Preset> presets = new ArrayList<>();
     private Preset currentTarget;
-    private PathChain currentPath;
+
+    // ===== STATES =====
+    private boolean limelightLock = false;
+    private boolean lastX1 = false;
+    private boolean lastCancel = false;
+    private boolean lastSnap = false;
+    private boolean lastPreset = false;
+
+    private int intakeState = 0;
+    private boolean lastLeftTriggerPressed = false;
+
+    private boolean forwardBoosterRunning = false;
+    private boolean reverseBoosterRunning = false;
+    private long forwardBoosterStartTime = 0;
+    private long reverseBoosterStartTime = 0;
+
+    private static final long FORWARD_BOOSTER_DURATION_MS = 240;
+    private static final long REVERSE_BOOSTER_DURATION_MS = 150;
+
+    private static final double STICK_DEADZONE = 0.1;
 
     @Override
     public void init() {
+
+        leftFront  = hardwareMap.get(DcMotor.class, "leftfront_wheel");
+        leftBack   = hardwareMap.get(DcMotor.class, "leftback_wheel");
+        rightFront = hardwareMap.get(DcMotor.class, "rightfront_wheel");
+        rightBack  = hardwareMap.get(DcMotor.class, "rightback_wheel");
+
+        leftFront.setDirection(DcMotorSimple.Direction.FORWARD);
+        leftBack.setDirection(DcMotorSimple.Direction.FORWARD);
+        rightFront.setDirection(DcMotorSimple.Direction.REVERSE);
+        rightBack.setDirection(DcMotorSimple.Direction.REVERSE);
+
+        shooter  = hardwareMap.get(DcMotorEx.class, "shooter");
+        shooter2 = hardwareMap.get(DcMotorEx.class, "shooter2");
+        // Apply PIDF coefficients
+        shooter.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+        shooter2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+
+        booster  = hardwareMap.get(DcMotor.class, "booster");
+        frontIntake = hardwareMap.get(DcMotor.class, "frontintake");
+
+        led = hardwareMap.get(Servo.class, "led");
+        led2 = hardwareMap.get(Servo.class, "led2");
+        colorSensor = hardwareMap.get(ColorSensor.class, "color");
+
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
+        limelight.start();
+        limelight.pipelineSwitch(0);
+
         follower = Constants.createFollower(hardwareMap);
-        timer = new Timer();
+        follower.setPose(new Pose(72,72,0));
 
-        shooter = hardwareMap.get(DcMotorEx.class, "shooter");
-        shooter.setMode(DcMotorEx.RunMode.RUN_USING_ENCODER);
-
-        booster = hardwareMap.get(DcMotorEx.class, "booster");
-        gate = hardwareMap.get(Servo.class, "gate");
-
-        // Set initial robot pose
-        follower.setPose(new Pose(0, 0, 0));
-
-        // Initialize preset positions
-        presets.add(new Preset(63.40186916, 16.97196262, 107, 1030));
-        presets.add(new Preset(62.26622247, 79.88678912, 134, 900));
-        presets.add(new Preset(49.92977387, 92.89613491, 134, 790));
-        presets.add(new Preset(36.92042808, 105.6811816, 134, 500));
-        presets.add(new Preset(44.09799817, 122.5036115, 144, 980));
-        presets.add(new Preset(58.67743742, 103.66249, 140, 1200));
-        presets.add(new Preset(65.63070845, 120.9335181, 151, 1300));
-        presets.add(new Preset(73.70547481, 104.7839854, 151, 1340));
-        presets.add(new Preset(74.378372, 124.9709013, 163, 1100));
-        presets.add(new Preset(76.17276453, 107.026976, 153, 1360));
-        presets.add(new Preset(71.23818509, 20.89613491, 121, 1380));
-        presets.add(new Preset(56.43444677, 5.868097526, 107, 1400));
+        presets.add(new Preset(100,150,45));
     }
 
     @Override
     public void loop() {
-        follower.update();
 
-        // --- X button cancel ---
-        if (gamepad1.x) {
-            // Build a zero-length path to cancel the current motion
-            PathChain stopPath = follower.pathBuilder()
-                    .addPath(new BezierLine(follower.getPose(), follower.getPose()))
-                    .setLinearHeadingInterpolation(follower.getPose().getHeading(), follower.getPose().getHeading())
-                    .build();
-            follower.followPath(stopPath, true);
+        follower.update(); // ALWAYS FIRST
 
-            shooter.setPower(0);
-            booster.setPower(0);
-            ballsShot = 0;
-            sequenceRunning = false;
-            rpmReached = false;
+        // =========================================
+        // CANCEL AUTO (FULL STOP)
+        // gamepad2.b
+        // =========================================
+
+        boolean cancelPressed = gamepad2.b;
+
+        if (cancelPressed && !lastCancel) {
+            autoActive = false;
+
+            leftFront.setPower(0);
+            leftBack.setPower(0);
+            rightFront.setPower(0);
+            rightBack.setPower(0);
+        }
+        lastCancel = cancelPressed;
+
+        // =========================================
+        // CHECK AUTO FINISH
+        // =========================================
+
+        if (autoActive && !follower.isBusy()) {
+            autoActive = false;
         }
 
-        // --- Right trigger starts closest pose sequence ---
-        if (gamepad1.right_trigger > 0.5 && !sequenceRunning) {
+        // =========================================
+        // SNAP TO HEADING (gamepad2.left_bumper)
+        // =========================================
+
+        boolean snapPressed = gamepad2.left_bumper;
+
+        if (snapPressed && !lastSnap && !autoActive) {
+            rotateToHeading(90);
+            autoActive = true;
+        }
+        lastSnap = snapPressed;
+
+        // =========================================
+        // MOVE TO PRESET (gamepad2.a)
+        // =========================================
+
+        boolean presetPressed = gamepad2.a;
+
+        if (presetPressed && !lastPreset && !autoActive) {
             currentTarget = findClosestPreset(follower.getPose());
-
-            // Start shooter immediately
-            shooter.setVelocity(currentTarget.rpm);
-
-            // Build path to preset
-            currentPath = follower.pathBuilder()
-                    .addPath(new BezierLine(follower.getPose(), currentTarget.pose))
-                    .setLinearHeadingInterpolation(follower.getPose().getHeading(), currentTarget.pose.getHeading())
-                    .build();
-
-            follower.followPath(currentPath, true);
-
-            sequenceRunning = true;
-            rpmReached = false;
-            rpmStableStartTime = 0;
-            ballsShot = 0;
-            timer.resetTimer();
+            moveToPreset(currentTarget);
+            autoActive = true;
         }
+        lastPreset = presetPressed;
 
-        // --- Sequence logic ---
-        if (sequenceRunning) {
-            // Shooter RPM check
-            if (!rpmReached && Math.abs(shooter.getVelocity() - currentTarget.rpm) < 20) {
-                rpmReached = true;
-                rpmStableStartTime = System.currentTimeMillis();
+        // =========================================
+        // MANUAL DRIVE (ONLY IF NOT AUTO)
+        // =========================================
+
+        if (!autoActive) {
+
+            double heading = follower.getPose().getHeading();
+
+            double rawY = applyDeadzone(gamepad1.left_stick_y);
+            double rawX = applyDeadzone(-gamepad1.left_stick_x);
+            double rawRx = applyDeadzone(-gamepad1.right_stick_x);
+
+            double y = Math.copySign(rawY * rawY, rawY);
+            double x = Math.copySign(rawX * rawX, rawX);
+            double rx = Math.copySign(rawRx * rawRx, rawRx);
+
+            if (limelightLock) {
+                rx += getLimelightRotation();
             }
 
-            // Check arrival + 1 sec stability
-            if (rpmReached
-                    && (System.currentTimeMillis() - rpmStableStartTime >= RPM_STABLE_DELAY_MS)
-                    && !follower.isBusy()) {
+            double rotatedX = x * Math.cos(heading) - y * Math.sin(heading);
+            double rotatedY = x * Math.sin(heading) + y * Math.cos(heading);
 
-                // --- 3-ball shooting sequence ---
-                double t = timer.getElapsedTimeSeconds();
-                double currentBallTime = t - (ballsShot * BALL_CYCLE_TIME);
+            double denominator = Math.max(
+                    Math.abs(rotatedY) + Math.abs(rotatedX) + Math.abs(rx),
+                    1.0
+            );
 
-                if (ballsShot < 3) {
-                    if (currentBallTime < 0.10) {
-                        // optional predelay
-                    } else if (currentBallTime < 0.55) { // 0.10 + 0.45
-                        booster.setPower(-0.5);
-                    } else if (currentBallTime < 0.75) { // +0.20
-                        booster.setPower(0);
-                    } else if (currentBallTime < 1.75) { // +1.0
-                        gate.setPosition(0.3);
-                    } else {
-                        gate.setPosition(0.7);
-                        ballsShot++;
-                        timer.resetTimer(); // reset for next ball
-                    }
-                } else {
-                    // Shooting done
-                    shooter.setVelocity(0);
-                    booster.setPower(0);
-                    sequenceRunning = false;
-                }
-            }
+            leftFront.setPower((rotatedY + rotatedX + rx) / denominator);
+            leftBack.setPower((rotatedY - rotatedX + rx) / denominator);
+            rightFront.setPower((rotatedY - rotatedX - rx) / denominator);
+            rightBack.setPower((rotatedY + rotatedX - rx) / denominator);
         }
 
-        telemetry.addData("Sequence Running", sequenceRunning);
-        telemetry.addData("Shooter RPM", shooter.getVelocity());
-        telemetry.addData("Balls Shot", ballsShot);
+        // =========================================
+        // INTAKE
+        // =========================================
+
+        boolean lt = gamepad2.left_trigger > 0.5;
+
+        if (lt && !lastLeftTriggerPressed)
+            intakeState = (intakeState == 2) ? 0 : 2;
+
+        lastLeftTriggerPressed = lt;
+
+        frontIntake.setPower(
+                intakeState == 1 ? -1.0 :
+                        intakeState == 2 ? 1.0 : 0.0
+        );
+
+        // =========================================
+        // BOOSTER TIMING
+        // =========================================
+
+        long now = System.currentTimeMillis();
+        telemetry.addData("Right Bumper", gamepad2.right_bumper);
+        telemetry.addData("forwardBoosterRunning", forwardBoosterRunning);
+
+        if(gamepad2.right_bumper) {
+            telemetry.addData("forwardBoosterRunning motor not running ", forwardBoosterRunning);
+            forwardBoosterRunning = true;
+            TARGET_VELOCITY = VelocityFinder.findTargetVelocity(follower.getPose().getX(), follower.getPose().getY());
+        //    shooter.setVelocity(TARGET_VELOCITY);
+           // shooter2.setVelocity(TARGET_VELOCITY);
+
+         //   pidf = new PIDFCoefficients(kP, kI, kD, kF);
+          //  shooter.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+          //  shooter2.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, pidf);
+            booster.setPower(-1.0);
+
+            telemetry.addData("Target Velocity", TARGET_VELOCITY);
+            telemetry.addData("X", follower.getPose().getX());
+            telemetry.addData("Y", follower.getPose().getY());
+            telemetry.update();
+        }
+
+        if(gamepad2.left_bumper) {
+            telemetry.addData("forwardBoosterRunning motor running ", forwardBoosterRunning);
+            booster.setPower(0);
+        }
+
+        // =========================================
+        // TELEMETRY
+        // =========================================
+
+        telemetry.addData("X", follower.getPose().getX());
+        telemetry.addData("Y", follower.getPose().getY());
+        telemetry.addData("Heading",
+                Math.toDegrees(follower.getPose().getHeading()));
+        telemetry.addData("Shooter1 Velocity", shooter.getVelocity());
+        telemetry.addData("Shooter2 Velocity", shooter2.getVelocity());
+        telemetry.addData("Auto Active", autoActive);
+        telemetry.update();
     }
 
-    private Preset findClosestPreset(Pose currentPose) {
+    // =========================================
+    // PEDRO ROTATE
+    // =========================================
+
+    private void rotateToHeading(double targetHeadingDeg) {
+
+        Pose start = follower.getPose();
+
+        // Add tiny forward offset (0.1 inches)
+        Pose end = new Pose(
+                start.getX() + 0.1,
+                start.getY(),
+                start.getHeading()
+        );
+
+        PathChain rotatePath = follower.pathBuilder()
+                .addPath(new BezierLine(start, end))
+                .setConstantHeadingInterpolation(
+                        Math.toRadians(targetHeadingDeg)
+                )
+                .build();
+
+        follower.followPath(rotatePath, true);
+    }
+
+    // =========================================
+    // MOVE TO PRESET
+    // =========================================
+
+    private void moveToPreset(Preset preset) {
+
+        currentPath = follower.pathBuilder()
+                .addPath(new BezierLine(
+                        follower.getPose(),
+                        preset.pose
+                ))
+                .setConstantHeadingInterpolation(
+                        Math.toRadians(preset.headingDeg)
+                )
+                .build();
+
+        follower.followPath(currentPath, true);
+    }
+
+    private double applyDeadzone(double value){
+        return Math.abs(value) > STICK_DEADZONE ? value : 0.0;
+    }
+
+    private double getLimelightRotation(){
+        LLResult result = limelight.getLatestResult();
+        if(result == null || !result.isValid()) return 0.0;
+
+        for(LLResultTypes.FiducialResult tag : result.getFiducialResults()){
+            if(tag.getFiducialId() == 24){
+                double tx = result.getTx();
+                return -tx * 0.02;
+            }
+        }
+        return 0.0;
+    }
+
+    private Preset findClosestPreset(Pose currentPose){
         Preset closest = null;
         double bestDist = Double.MAX_VALUE;
 
-        for (Preset p : presets) {
+        for(Preset p : presets){
             double dx = currentPose.getX() - p.pose.getX();
             double dy = currentPose.getY() - p.pose.getY();
             double dist = Math.hypot(dx, dy);
-            if (dist < bestDist) {
+
+            if(dist < bestDist){
                 bestDist = dist;
                 closest = p;
             }
